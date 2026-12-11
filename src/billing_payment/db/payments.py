@@ -3,7 +3,7 @@ from decimal import Decimal
 from uuid import UUID, uuid4
 
 from pydantic import JsonValue
-from sqlalchemy import CheckConstraint, DateTime, Numeric, Text, func, update
+from sqlalchemy import CheckConstraint, DateTime, Numeric, Text, func, select, update
 from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Mapped, mapped_column
@@ -64,18 +64,14 @@ async def get_payment(*, session: AsyncSession, payment_id: UUID) -> Payment | N
     return await session.get(Payment, payment_id)
 
 
-async def record_payment_result(
-    *,
-    session: AsyncSession,
-    payment_id: UUID,
-    status: str,
-    processed_at: datetime,
-) -> Payment | None:
+async def lock_pending_payment(*, session: AsyncSession, payment_id: UUID) -> Payment | None:
+    """Блокирует строку необработанного платежа до конца транзакции.
+    Возвращает None, если платёж уже обработан или его держит другой обработчик.
+    """
     return await session.scalar(
-        update(Payment)
+        select(Payment)
         .where(Payment.payment_id == payment_id, Payment.status == 'pending')
-        .values(status=status, processed_at=processed_at)
-        .returning(Payment)
+        .with_for_update(skip_locked=True)
     )
 
 

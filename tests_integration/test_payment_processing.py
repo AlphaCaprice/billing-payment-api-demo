@@ -85,6 +85,44 @@ async def test_process_payment__delivery_mark_failed__resends_same_webhook(
     assert notify.await_args_list[0] == notify.await_args_list[1]
 
 
+async def test_process_payment__duplicate_during_gateway_call__charges_once(
+    *, sessions: async_sessionmaker[AsyncSession], mocker: MockerFixture
+) -> None:
+    """Проверяет, что дубль события не вызывает шлюз, пока первый обработчик ждёт его ответа."""
+    # arrange
+    payment_id = await payment_obj()
+    gateway_entered = asyncio.Event()
+    gateway_released = asyncio.Event()
+    charges: list[UUID] = []
+
+    async def charge(charged_payment_id: UUID) -> str:
+        charges.append(charged_payment_id)
+        if len(charges) == 1:
+            gateway_entered.set()
+            await gateway_released.wait()
+        return 'succeeded'
+
+    mocker.patch.object(payment_processing, 'call_payment_gateway', charge)
+    notify = mocker.patch.object(payment_processing, 'send_webhook')
+
+    # act
+    first = asyncio.create_task(payment_processing.process_payment(payment_id))
+    await asyncio.wait_for(gateway_entered.wait(), timeout=5)
+    await payment_processing.process_payment(payment_id)
+    notified_by_duplicate = notify.await_count
+    gateway_released.set()
+    await asyncio.wait_for(first, timeout=5)
+
+    # assert
+    assert charges == [payment_id]
+    assert notified_by_duplicate == 0
+    notify.assert_awaited_once()
+    payment = await get_payment(payment_id=payment_id)
+    assert payment is not None
+    assert payment.status == 'succeeded'
+    assert payment.webhook_delivered_at is not None
+
+
 @pytest.mark.parametrize('failed_status', [302, 500, None])
 async def test_consumer__failed_webhook__rejects_then_acks(
     *, sessions: async_sessionmaker[AsyncSession], mocker: MockerFixture, rabbitmq_url: str, failed_status: int | None

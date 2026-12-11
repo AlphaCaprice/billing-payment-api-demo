@@ -20,17 +20,5 @@ compose() {
 trap 'compose down -v' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-if [ "${1:-}" = "--write-sources" ]; then
-    shift
-    project_dir=$(pwd -P)
-    set -- \
-        --volume "$project_dir/src:/app/src" \
-        --volume "$project_dir/tests:/app/tests" \
-        --volume "$project_dir/tests_integration:/app/tests_integration" \
-        --volume "$project_dir/alembic:/app/alembic" \
-        tests "$@"
-else
-    set -- tests "$@"
-fi
 
-compose run --build --rm -T "$@"
+compose run --build --rm -T tests "$@"

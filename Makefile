@@ -1,4 +1,4 @@
-.PHONY: all ruff mypy test test-integration test-all
+.PHONY: all lint ruff mypy test test-integration test-all
 
 SRC = src/billing_payment
 RUFF_PATHS = $(SRC) tests tests_integration alembic

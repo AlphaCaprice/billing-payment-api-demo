@@ -21,4 +21,12 @@ async def send_webhook(*, url: str, payment_id: UUID, status: str, processed_at:
         client.post(url, json=payload, allow_redirects=False) as response,
     ):
         await response.read()
-        response.raise_for_status()
+        # raise_for_status() пропускает 3xx, а редиректы отключены, поэтому проверяем диапазон явно.
+        if not 200 <= response.status < 300:
+            raise aiohttp.ClientResponseError(
+                response.request_info,
+                response.history,
+                status=response.status,
+                message=response.reason or '',
+                headers=response.headers,
+            )
