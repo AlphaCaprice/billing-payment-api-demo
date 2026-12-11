@@ -1,0 +1,11 @@
+.git
+.env
+.env.*
+.direnv
+.venv
+.idea
+.coverage*
+**/__pycache__
+**/.mypy_cache
+**/.pytest_cache
+**/.ruff_cache

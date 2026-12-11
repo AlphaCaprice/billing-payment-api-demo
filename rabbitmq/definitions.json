@@ -1,0 +1,63 @@
+{
+  "users": [
+    {
+      "name": "billing",
+      "password_hash": "HHSwlQ7/UEY3q465hl0HpycYoPVj/fhChX4ppqawu5xlgSaG",
+      "hashing_algorithm": "rabbit_password_hashing_sha256",
+      "tags": ["administrator"]
+    }
+  ],
+  "vhosts": [
+    {
+      "name": "/"
+    }
+  ],
+  "permissions": [
+    {
+      "user": "billing",
+      "vhost": "/",
+      "configure": ".*",
+      "write": ".*",
+      "read": ".*"
+    }
+  ],
+  "policies": [
+    {
+      "name": "payment-retries",
+      "vhost": "/",
+      "pattern": "^payments\\.new$",
+      "apply-to": "quorum_queues",
+      "priority": 0,
+      "definition": {
+        "delivery-limit": 2,
+        "delayed-retry-type": "failed",
+        "delayed-retry-min": 1000,
+        "delayed-retry-max": 2000,
+        "dead-letter-exchange": "",
+        "dead-letter-routing-key": "payments.dlq",
+        "dead-letter-strategy": "at-least-once",
+        "overflow": "reject-publish"
+      }
+    }
+  ],
+  "queues": [
+    {
+      "name": "payments.new",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "payments.dlq",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    }
+  ]
+}

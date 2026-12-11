@@ -1,0 +1,111 @@
+x-runtime: &runtime
+  image: billing-payment-api-demo:local
+  build:
+    context: .
+    target: runtime
+  init: true
+
+x-app: &app
+  <<: *runtime
+  environment:
+    DATABASE_URL: postgresql+asyncpg://billing:billing@postgres:5432/billing
+    RABBITMQ_URL: amqp://billing:billing@rabbitmq:5672/
+  depends_on:
+    postgres:
+      condition: service_healthy
+    rabbitmq:
+      condition: service_healthy
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: billing
+      POSTGRES_USER: billing
+      POSTGRES_PASSWORD: billing
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-55432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "billing", "-d", "billing"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  rabbitmq:
+    image: rabbitmq:4.3-management
+    hostname: rabbitmq
+    ports:
+      - "127.0.0.1:${RABBITMQ_PORT:-5672}:5672"
+      - "127.0.0.1:${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+      - ./rabbitmq/rabbitmq.conf:/etc/rabbitmq/conf.d/30-payments.conf:ro
+      - ./rabbitmq/definitions.json:/etc/rabbitmq/definitions.json:ro
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  api:
+    <<: *app
+    environment:
+      DATABASE_URL: postgresql+asyncpg://billing:billing@postgres:5432/billing
+      API_KEY: ${API_KEY:-development-key}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: ["sh", "-ec", "alembic upgrade head && exec uvicorn billing_payment:app --host 0.0.0.0 --port 8000"]
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/openapi.json', timeout=2).close()"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  outbox-publisher:
+    <<: *app
+    depends_on:
+      api:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    command: ["python", "-m", "billing_payment.services.payment_outbox"]
+
+  queue-consumer:
+    <<: *app
+    depends_on:
+      api:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    command: ["python", "-m", "billing_payment.rabbitmq.consumer"]
+
+  webhook-receiver:
+    <<: *runtime
+    profiles: ["demo"]
+    command: ["python", "/app/webhook_receiver.py", "--host", "0.0.0.0", "--status", "${WEBHOOK_RECEIVER_STATUS:-200}"]
+    volumes:
+      - ./scripts/webhook_receiver.py:/app/webhook_receiver.py:ro
+
+  tests:
+    profiles: ["test"]
+    image: billing-payment-api-demo:test
+    build:
+      context: .
+      target: tests
+    environment:
+      TEST_DATABASE_URL: postgresql+asyncpg://billing:billing@postgres:5432/billing
+      TEST_RABBITMQ_URL: amqp://billing:billing@rabbitmq:5672/
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+volumes:
+  postgres-data:
+  rabbitmq-data:
